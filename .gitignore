@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+
+# Entorno
+.env
+.venv/
+venv/
+
+# Dataset y salidas del entrenamiento (pesan demasiado para el repo)
+dataset/
+outputs/
+
+# Subidas y resultados generados por la app en runtime
+uploads/
+app/static/results/
+
+# Modelos pretrained de Ultralytics descargados localmente
+notebooks/yolov8n.pt
+notebooks/yolov8m.pt
+notebooks/yolo26n.pt
+
+# Video de prueba (no es código)
+sample_video.mp4
+
+# Sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/

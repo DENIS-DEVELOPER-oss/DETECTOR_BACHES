@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="intro">
+  <h1>Detección de baches</h1>
+  <p class="lead">
+    Cuatro modos de inferencia sobre el modelo YOLOv8m entrenado.
+    Elige una fuente para procesar.
+  </p>
+</section>
+
+<section class="modes">
+  <a class="mode-card" href="{{ url_for('image.form') }}">
+    <h2>Imagen</h2>
+    <p>Subir un archivo JPG, PNG o WEBP y ver las cajas detectadas.</p>
+  </a>
+
+  <a class="mode-card" href="{{ url_for('camera.photo_form') }}">
+    <h2>Cámara</h2>
+    <p>Capturar una foto desde la cámara del navegador y procesarla.</p>
+  </a>
+
+  <a class="mode-card" href="{{ url_for('video.form') }}">
+    <h2>Video</h2>
+    <p>Subir un MP4, AVI o MOV y obtener la versión anotada con estadísticas.</p>
+  </a>
+
+  <a class="mode-card" href="{{ url_for('camera.live_form') }}">
+    <h2>En vivo</h2>
+    <p>Stream MJPEG en tiempo real desde la webcam local del servidor.</p>
+  </a>
+</section>
+{% endblock %}

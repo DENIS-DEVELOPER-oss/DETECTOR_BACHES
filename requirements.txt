@@ -1,0 +1,29 @@
+# ============================================================
+# Detección de baches con YOLOv8 - Dependencias
+# ============================================================
+
+# YOLO (núcleo del proyecto) - trae PyTorch como dependencia
+ultralytics
+
+# Visión por computadora
+opencv-python
+
+# Manejo de datos y métricas
+numpy
+pandas
+
+# Visualización
+matplotlib
+seaborn
+pillow
+
+# Utilidades
+tqdm         # barras de progreso
+pyyaml         # para leer/escribir data.yaml
+jupyter       # para correr el notebook
+notebook      # interfaz clásica de Jupyter
+ipykernel    # kernel de Jupyter
+
+# Aplicación web
+flask
+imageio-ffmpeg   # provee ffmpeg embebido para recodificar el video a H.264

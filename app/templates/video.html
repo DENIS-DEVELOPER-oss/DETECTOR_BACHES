@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Video · Detector de baches{% endblock %}
+
+{% block content %}
+<section class="page-header">
+  <h1>Procesar video</h1>
+  <p class="lead">
+    El procesamiento ocurre cuadro por cuadro. Para clips largos puede tardar
+    varios minutos.
+  </p>
+</section>
+
+<form class="form" method="post" enctype="multipart/form-data">
+  <div class="field">
+    <label for="video">Archivo</label>
+    <input type="file" id="video" name="video" accept="video/*" required>
+  </div>
+
+  <div class="field">
+    <label for="confidence">Umbral de confianza</label>
+    <input type="number" id="confidence" name="confidence"
+           min="0" max="1" step="0.05" value="{{ confidence or 0.5 }}">
+  </div>
+
+  <button class="btn" type="submit">Procesar</button>
+</form>
+
+{% if error %}
+  <p class="error">{{ error }}</p>
+{% endif %}
+
+{% if stats %}
+  <section class="result">
+    <h2>Resultado</h2>
+    <dl class="stats">
+      <div><dt>Cuadros totales</dt><dd>{{ stats.total_frames }}</dd></div>
+      <div><dt>Cuadros con detección</dt><dd>{{ stats.frames_with_detections }}</dd></div>
+      <div><dt>Detecciones totales</dt><dd>{{ stats.total_detections }}</dd></div>
+      <div><dt>Tasa de detección</dt><dd>{{ '%.1f%%' | format(stats.detection_rate * 100) }}</dd></div>
+      <div><dt>FPS originales</dt><dd>{{ '%.2f' | format(stats.fps) }}</dd></div>
+    </dl>
+
+    <video class="result-video" controls preload="metadata" playsinline>
+      <source src="{{ video_url }}" type="video/mp4">
+      Tu navegador no puede reproducir este video.
+    </video>
+    <p><a class="link" href="{{ video_url }}" download>Descargar video</a></p>
+  </section>
+{% endif %}
+{% endblock %}
