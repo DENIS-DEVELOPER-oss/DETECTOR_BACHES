@@ -5,8 +5,9 @@
 <section class="page-header">
   <h1>Foto desde la cámara</h1>
   <p class="lead">
-    Permite el acceso a la cámara, encuadra la escena y captura. La imagen
-    se envía al servidor para análisis.
+    Permitì el acceso a la cámara y al GPS del dispositivo. Cada captura se
+    envía al servidor con las coordenadas actuales, así el bache queda
+    ubicado en el mapa de la ciudad automáticamente.
   </p>
 </section>
 
@@ -15,8 +16,26 @@
   <canvas id="canvas" hidden></canvas>
 
   <div class="camera-controls">
-    <button class="btn" id="start">Activar cámara</button>
+    <button class="btn" id="start">Activar cámara y GPS</button>
     <button class="btn" id="capture" disabled>Capturar y analizar</button>
+  </div>
+
+  {# Widget de estado del GPS. Se actualiza en tiempo real con watchPosition. #}
+  <div class="gps-panel">
+    <div class="gps-row">
+      <span id="gps-status" class="gps-badge gps-idle">GPS inactivo</span>
+      <button type="button" id="gps-refresh" class="btn btn-ghost btn-sm">
+        Refrescar
+      </button>
+    </div>
+    <div class="gps-row">
+      <span class="gps-coords-label">Coordenadas:</span>
+      <span id="gps-coords" class="mono">—</span>
+      <span id="gps-accuracy" class="gps-accuracy"></span>
+    </div>
+    <p class="field-hint">
+      El navegador pide permiso una vez. La ubicación se refresca automáticamente mientras te movés.
+    </p>
   </div>
 
   <div class="field inline">
@@ -33,7 +52,16 @@
     <div><dt>Detecciones</dt><dd id="r-count">0</dd></div>
     <div><dt>Confianza máxima</dt><dd id="r-max">0</dd></div>
     <div><dt>Confianza media</dt><dd id="r-avg">0</dd></div>
+    <div id="r-severity-wrap" hidden>
+      <dt>Severidad</dt>
+      <dd><span id="r-severity" class="severity-badge">—</span></dd>
+    </div>
   </dl>
+  <div id="r-gps-wrap" class="gps-info" hidden>
+    <strong>Guardado en el mapa:</strong>
+    <span id="r-gps" class="mono">—</span>
+    <span class="location-source-badge src-manual">GPS del navegador</span>
+  </div>
   <img id="r-image" class="result-image" alt="Resultado de la detección">
 </section>
 {% endblock %}

@@ -1,4 +1,11 @@
-path: D:\PROYECTO_POO\dataset
+# Configuración del dataset para Ultralytics YOLO.
+# Lo usa el notebook de entrenamiento (notebooks/photole_detection.ipynb).
+#
+# 'path' es la carpeta raíz del dataset, RELATIVA al directorio desde donde
+# se lanza el entrenamiento. Antes estaba como "D:\PROYECTO_POO\dataset" pero
+# eso rompía al clonar el repo en Linux o en otra ruta. Con "./dataset" funciona
+# en cualquier máquina mientras se ejecute desde la raíz del proyecto.
+path: ./dataset
 train: train/images
 val: valid/images
 names:

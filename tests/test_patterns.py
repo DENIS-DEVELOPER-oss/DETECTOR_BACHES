@@ -6,21 +6,31 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from app.models import BoundingBox, Detection, DetectionResult
+from app.models import BoundingBox, Detection, DetectionResult, PotholeRecord, Severity
 from app.services import (
+    BlurValidator,
     BoxRenderer,
+    BrightnessValidator,
     CachedDetector,
     CameraProcessor,
     ClassicRenderer,
     DetectorDecorator,
     ImageProcessor,
+    ImageValidator,
     LabeledRenderer,
     LoggingDetector,
+    LoggingSubscriber,
     MetricsDetector,
     MinimalRenderer,
     PotholeDetector,
+    PotholeEventBus,
+    PotholeSubscriber,
     ProcessorFactory,
+    SeverityAlertSubscriber,
+    SizeValidator,
+    ValidationResult,
     VideoProcessor,
+    build_default_chain,
 )
 
 
@@ -54,9 +64,6 @@ def detector():
     PotholeDetector.reset()
 
 
-# ============================================================
-# STRATEGY: BoxRenderer
-# ============================================================
 
 
 class TestBoxRenderer:
@@ -106,9 +113,6 @@ class TestBoxRenderer:
         assert isinstance(proc.renderer, MinimalRenderer)
 
 
-# ============================================================
-# DECORATOR: DetectorDecorator y sus tres concretos
-# ============================================================
 
 
 class TestDetectorDecorator:
@@ -201,9 +205,6 @@ class TestDetectorDecorator:
         assert cached.class_names == detector.class_names
 
 
-# ============================================================
-# FACTORY: ProcessorFactory
-# ============================================================
 
 
 class TestProcessorFactory:
@@ -235,3 +236,167 @@ class TestProcessorFactory:
     def test_factory_propaga_confidence(self, detector):
         proc = ProcessorFactory.from_file("foto.jpg", detector=detector, confidence=0.8)
         assert proc.confidence == 0.8
+
+
+
+
+class TestImageValidators:
+    def test_no_se_puede_instanciar_la_base(self):
+        with pytest.raises(TypeError):
+            ImageValidator()  # type: ignore[abstract]
+
+    def test_size_validator_rechaza_pequenas(self):
+        v = SizeValidator(min_side=200)
+        pequena = _blank(100, 100)
+        result = v.check(pequena)
+        assert not result.passed
+        assert result.checker == "SizeValidator"
+        assert "pequeña" in result.reason.lower()
+
+    def test_size_validator_acepta_grandes(self):
+        v = SizeValidator(min_side=200)
+        grande = _blank(400, 400)
+        assert v.check(grande).passed
+
+    def test_brightness_validator_rechaza_muy_oscura(self):
+        v = BrightnessValidator(min_mean=30.0, max_mean=235.0)
+        oscura = np.full((400, 400, 3), 10, dtype=np.uint8)  # casi negra
+        result = v.check(oscura)
+        assert not result.passed
+        assert "oscura" in result.reason.lower()
+
+    def test_brightness_validator_rechaza_sobreexpuesta(self):
+        v = BrightnessValidator(min_mean=30.0, max_mean=235.0)
+        blanca = np.full((400, 400, 3), 250, dtype=np.uint8)
+        result = v.check(blanca)
+        assert not result.passed
+        assert "sobreexpuesta" in result.reason.lower()
+
+    def test_blur_validator_rechaza_uniforme(self):
+        # Una imagen uniforme (todo gris) tiene varianza 0 en su Laplaciano.
+        v = BlurValidator(min_variance=40.0)
+        uniforme = np.full((400, 400, 3), 128, dtype=np.uint8)
+        result = v.check(uniforme)
+        assert not result.passed
+        assert "borrosa" in result.reason.lower()
+
+    def test_blur_validator_acepta_con_bordes(self):
+        # Una imagen con líneas contrastadas tiene alto Laplaciano.
+        v = BlurValidator(min_variance=40.0)
+        con_bordes = np.zeros((400, 400, 3), dtype=np.uint8)
+        # Dibujo 20 líneas blancas verticales alternando cada 10 px:
+        # crea muchos bordes y por ende alta varianza en el Laplaciano.
+        for x in range(0, 400, 20):
+            con_bordes[:, x:x+2] = 255
+        assert v.check(con_bordes).passed
+
+    def test_cadena_corta_en_el_primer_fallo(self):
+        # Encadeno tres validadores. Si el primero rechaza, el segundo NO debe
+        # ejecutarse. Uso un mock para verificar que su check() nunca se llama.
+        size = SizeValidator(min_side=200)
+        brightness_spy = MagicMock(spec=ImageValidator)
+        size.set_next(brightness_spy)
+
+        pequena = _blank(50, 50)   # falla en size
+        result = size.validate(pequena)
+        assert not result.passed
+        assert result.checker == "SizeValidator"
+        brightness_spy.validate.assert_not_called()
+
+    def test_cadena_completa_pasa_cuando_todos_ok(self):
+        chain = build_default_chain()
+        # Imagen 400x400 con líneas contrastadas (nítida) y brillo intermedio.
+        good = np.full((400, 400, 3), 128, dtype=np.uint8)
+        for x in range(0, 400, 20):
+            good[:, x:x+2] = 255
+        assert chain.validate(good).passed
+
+    def test_validation_result_es_value_object(self):
+        # Dos resultados con los mismos campos deben ser iguales por VALOR.
+        a = ValidationResult.fail("motivo", "MyChecker")
+        b = ValidationResult.fail("motivo", "MyChecker")
+        assert a == b
+        # Y también inmutables (frozen=True).
+        with pytest.raises(Exception):
+            a.passed = True  # type: ignore[misc]
+
+
+
+
+def _fake_record(severity: Severity = Severity.LEVE) -> PotholeRecord:
+    return PotholeRecord(
+        image_filename="x.jpg",
+        detections_count=1,
+        max_confidence=0.9,
+        area_ratio=0.02,
+        image_width=100,
+        image_height=100,
+        severity=severity,
+    )
+
+
+class TestEventBus:
+    def test_no_se_puede_instanciar_la_base_subscriber(self):
+        with pytest.raises(TypeError):
+            PotholeSubscriber()  # type: ignore[abstract]
+
+    def test_bus_notifica_a_todos_los_suscriptores(self):
+        bus = PotholeEventBus()
+
+        # Dos suscriptores mock: los dos deben recibir el mismo evento.
+        sub1 = MagicMock(spec=PotholeSubscriber)
+        sub2 = MagicMock(spec=PotholeSubscriber)
+        bus.subscribe(sub1)
+        bus.subscribe(sub2)
+
+        record = _fake_record()
+        bus.publish(record)
+
+        sub1.on_pothole_detected.assert_called_once_with(record)
+        sub2.on_pothole_detected.assert_called_once_with(record)
+        assert bus.subscriber_count == 2
+
+    def test_unsubscribe_elimina_del_bus(self):
+        bus = PotholeEventBus()
+        sub = MagicMock(spec=PotholeSubscriber)
+        bus.subscribe(sub)
+        bus.unsubscribe(sub)
+
+        bus.publish(_fake_record())
+        sub.on_pothole_detected.assert_not_called()
+        assert bus.subscriber_count == 0
+
+    def test_bus_aisla_fallos_de_un_suscriptor(self):
+        # Si un suscriptor lanza excepción, el resto igual debe recibir la notif.
+        # Este comportamiento es CRÍTICO en Observer bien implementado.
+        bus = PotholeEventBus()
+        roto = MagicMock(spec=PotholeSubscriber)
+        roto.on_pothole_detected.side_effect = RuntimeError("boom")
+        sano = MagicMock(spec=PotholeSubscriber)
+        bus.subscribe(roto)
+        bus.subscribe(sano)
+
+        # No debe propagar la excepción.
+        bus.publish(_fake_record())
+        sano.on_pothole_detected.assert_called_once()
+
+    def test_severity_alert_solo_reacciona_a_graves(self):
+        alert = SeverityAlertSubscriber()
+
+        # Leve y moderado: ignorados
+        alert.on_pothole_detected(_fake_record(Severity.LEVE))
+        alert.on_pothole_detected(_fake_record(Severity.MODERADO))
+        assert alert.grave_count == 0
+
+        # Grave: incrementa el contador
+        alert.on_pothole_detected(_fake_record(Severity.GRAVE))
+        alert.on_pothole_detected(_fake_record(Severity.GRAVE))
+        assert alert.grave_count == 2
+
+    def test_logging_subscriber_no_falla_sin_gps(self):
+        # Un bache sin GPS debe loggearse igual sin lanzar excepción.
+        sub = LoggingSubscriber()
+        record = _fake_record()
+        assert not record.has_location
+        # No espero valor de retorno, solo que no lance.
+        sub.on_pothole_detected(record)

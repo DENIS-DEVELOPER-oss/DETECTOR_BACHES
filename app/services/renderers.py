@@ -8,35 +8,35 @@ import numpy as np
 from app.config import (
     BOX_COLOR,
     BOX_THICKNESS,
+    CLASS_COLORS_BGR,
     LABEL_BG_COLOR,
     LABEL_TEXT_COLOR,
 )
-from app.models import DetectionResult
+from app.models import Detection, DetectionResult
 
 
-# Patrón STRATEGY.
-# La idea: el procesador no sabe (ni le importa) CÓMO se dibujan las cajas.
-# Solo le pasa el resultado a un BoxRenderer y este decide el estilo.
-# Cambiar de estilo = pasar otra subclase, sin tocar el procesador.
 class BoxRenderer(ABC):
-    """Estrategia para dibujar las detecciones sobre la imagen."""
+    """Estrategia para dibujar detecciones sobre la imagen."""
 
     @abstractmethod
     def render(self, result: DetectionResult) -> np.ndarray:
-        """Recibe un DetectionResult y devuelve una COPIA de la imagen anotada."""
         ...
+
+    @staticmethod
+    def _color_for(det: Detection) -> tuple[int, int, int]:
+        return CLASS_COLORS_BGR.get(det.class_name, BOX_COLOR)
 
 
 class ClassicRenderer(BoxRenderer):
-    """Cajas grises con etiqueta blanca arriba. Es el estilo por defecto."""
+    """Cajas coloreadas por clase con etiqueta blanca arriba."""
 
     def render(self, result: DetectionResult) -> np.ndarray:
         img = result.image.copy()
         for det in result:
             x1, y1, x2, y2 = det.box.xyxy
-            cv2.rectangle(img, (x1, y1), (x2, y2), BOX_COLOR, BOX_THICKNESS)
+            color = self._color_for(det)
+            cv2.rectangle(img, (x1, y1), (x2, y2), color, BOX_THICKNESS)
 
-            # Recuadro blanco bajo el texto para que se lea sobre cualquier fondo.
             (tw, th), _ = cv2.getTextSize(det.label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
             cv2.rectangle(img, (x1, y1 - th - 6), (x1 + tw + 4, y1), LABEL_BG_COLOR, -1)
             cv2.putText(
@@ -47,31 +47,32 @@ class ClassicRenderer(BoxRenderer):
 
 
 class MinimalRenderer(BoxRenderer):
-    """Solo la caja, sin texto. Útil cuando hay muchas detecciones y el label estorba."""
+    """Solo la caja coloreada, sin texto."""
 
     def render(self, result: DetectionResult) -> np.ndarray:
         img = result.image.copy()
         for det in result:
             x1, y1, x2, y2 = det.box.xyxy
-            cv2.rectangle(img, (x1, y1), (x2, y2), BOX_COLOR, BOX_THICKNESS)
+            color = self._color_for(det)
+            cv2.rectangle(img, (x1, y1), (x2, y2), color, BOX_THICKNESS)
         return img
 
 
 class LabeledRenderer(BoxRenderer):
-    """Caja más gruesa + etiqueta con confianza en porcentaje y texto más grande."""
+    """Caja gruesa + etiqueta con confianza en %."""
 
     def render(self, result: DetectionResult) -> np.ndarray:
         img = result.image.copy()
         for det in result:
             x1, y1, x2, y2 = det.box.xyxy
-            cv2.rectangle(img, (x1, y1), (x2, y2), BOX_COLOR, BOX_THICKNESS + 1)
+            color = self._color_for(det)
+            cv2.rectangle(img, (x1, y1), (x2, y2), color, BOX_THICKNESS + 1)
 
-            # Confianza como % entero, más legible para presentaciones.
             label = f"{det.class_name} {int(det.confidence * 100)}%"
             (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
-            cv2.rectangle(img, (x1, y1 - th - 10), (x1 + tw + 8, y1), LABEL_BG_COLOR, -1)
+            cv2.rectangle(img, (x1, y1 - th - 10), (x1 + tw + 8, y1), color, -1)
             cv2.putText(
                 img, label, (x1 + 4, y1 - 6),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, LABEL_TEXT_COLOR, 2, cv2.LINE_AA,
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA,
             )
         return img

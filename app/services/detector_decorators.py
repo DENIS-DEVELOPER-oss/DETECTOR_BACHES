@@ -12,29 +12,20 @@ from app.models import DetectionResult
 from app.services.detector import PotholeDetector
 
 
-# Patrón DECORATOR.
-# Idea: envolver un detector existente para AGREGAR comportamiento (caché,
-# logs, métricas) SIN modificar la clase PotholeDetector original.
-# Cumple el principio "abierto/cerrado": abierto a extensión, cerrado a modificación.
-#
-# Como cada decorador implementa predict() con la misma firma que PotholeDetector,
-# desde fuera se usan exactamente igual. Esto es polimorfismo por duck typing:
-# Python no exige que hereden de PotholeDetector, basta con que tengan el método.
 class DetectorDecorator(ABC):
-    """Base abstracta para decoradores que envuelven un detector."""
+    """Base para decoradores que envuelven un detector."""
 
-    # El "envuelto" puede ser un PotholeDetector o incluso OTRO decorador
-    # (decoradores apilables). Por eso el tipo permite ambos.
     def __init__(self, wrapped: Union["PotholeDetector", "DetectorDecorator"]) -> None:
         self._wrapped = wrapped
 
     @abstractmethod
-    def predict(self, image: np.ndarray, confidence: float = DEFAULT_CONFIDENCE) -> DetectionResult:
+    def predict(
+        self,
+        image: np.ndarray,
+        confidence: float = DEFAULT_CONFIDENCE,
+        **kwargs,
+    ) -> DetectionResult:
         ...
-
-    # Las propiedades se delegan al detector envuelto para que el decorador
-    # "se vea igual" desde fuera. Si el llamador pide detector.device, no debe
-    # importarle si estaba decorado o no.
 
     @property
     def device(self):
@@ -50,7 +41,7 @@ class DetectorDecorator(ABC):
 
 
 class CachedDetector(DetectorDecorator):
-    """Memoriza predicciones: si llega la misma imagen + threshold, no se vuelve a inferir."""
+    """Memoriza predicciones: misma imagen + threshold no vuelve a inferir."""
 
     def __init__(self, wrapped, max_size: int = 32) -> None:
         super().__init__(wrapped)
@@ -59,19 +50,20 @@ class CachedDetector(DetectorDecorator):
         self._hits = 0
         self._misses = 0
 
-    def predict(self, image: np.ndarray, confidence: float = DEFAULT_CONFIDENCE) -> DetectionResult:
-        # Hash de los bytes crudos de la imagen + el threshold como clave.
-        # No es tan rápido como debería para imágenes grandes, pero suficiente
-        # para mostrar el patrón.
-        key = (hash(image.tobytes()), confidence)
+    def predict(
+        self,
+        image: np.ndarray,
+        confidence: float = DEFAULT_CONFIDENCE,
+        **kwargs,
+    ) -> DetectionResult:
+        # Los kwargs entran en la clave: augment=True y augment=False son cachés distintos
+        key = (hash(image.tobytes()), confidence, tuple(sorted(kwargs.items())))
         if key in self._cache:
             self._hits += 1
             return self._cache[key]
 
         self._misses += 1
-        result = self._wrapped.predict(image, confidence)
-        # FIFO simple para no crecer indefinidamente: si el caché está lleno,
-        # tiro la entrada más vieja.
+        result = self._wrapped.predict(image, confidence, **kwargs)
         if len(self._cache) >= self._max_size:
             self._cache.pop(next(iter(self._cache)))
         self._cache[key] = result
@@ -85,14 +77,19 @@ class CachedDetector(DetectorDecorator):
 
 
 class LoggingDetector(DetectorDecorator):
-    """Loguea cada llamada a predict con el tamaño de la imagen y el resultado."""
+    """Loguea cada llamada a predict."""
 
     def __init__(self, wrapped, logger: Optional[logging.Logger] = None) -> None:
         super().__init__(wrapped)
         self._logger = logger or logging.getLogger("detector")
 
-    def predict(self, image: np.ndarray, confidence: float = DEFAULT_CONFIDENCE) -> DetectionResult:
-        result = self._wrapped.predict(image, confidence)
+    def predict(
+        self,
+        image: np.ndarray,
+        confidence: float = DEFAULT_CONFIDENCE,
+        **kwargs,
+    ) -> DetectionResult:
+        result = self._wrapped.predict(image, confidence, **kwargs)
         self._logger.info(
             "predict shape=%s thresh=%.2f detections=%d max_conf=%.2f",
             image.shape, confidence, result.count, result.max_confidence,
@@ -101,7 +98,7 @@ class LoggingDetector(DetectorDecorator):
 
 
 class MetricsDetector(DetectorDecorator):
-    """Acumula métricas: cantidad de llamadas, total de detecciones y tiempo total."""
+    """Acumula métricas: llamadas, detecciones totales y tiempo total."""
 
     def __init__(self, wrapped) -> None:
         super().__init__(wrapped)
@@ -109,10 +106,14 @@ class MetricsDetector(DetectorDecorator):
         self._total_detections = 0
         self._total_time_s = 0.0
 
-    def predict(self, image: np.ndarray, confidence: float = DEFAULT_CONFIDENCE) -> DetectionResult:
-        # perf_counter es el reloj más preciso de Python para medir intervalos.
+    def predict(
+        self,
+        image: np.ndarray,
+        confidence: float = DEFAULT_CONFIDENCE,
+        **kwargs,
+    ) -> DetectionResult:
         t0 = time.perf_counter()
-        result = self._wrapped.predict(image, confidence)
+        result = self._wrapped.predict(image, confidence, **kwargs)
         self._total_time_s += time.perf_counter() - t0
         self._calls += 1
         self._total_detections += result.count

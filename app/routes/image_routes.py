@@ -2,65 +2,180 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
+from typing import Any
 
 import cv2
-from flask import Blueprint, current_app, render_template, request, url_for
+import numpy as np
+from flask import Blueprint, current_app, jsonify, render_template, request, url_for
 
 from app.config import ALLOWED_IMAGE_EXTS, DEFAULT_CONFIDENCE
-from app.services import ImageProcessor, PotholeDetector
+from app.models import GpsLocation, PotholeRecord
+from app.services import ImageProcessor
 
 
-# Un Blueprint agrupa rutas relacionadas bajo un mismo prefijo. Es la forma
-# que da Flask para modularizar y no tener todas las rutas en un solo archivo
-# gigante. Después en create_app() se registra con app.register_blueprint.
 bp = Blueprint("image", __name__, url_prefix="/imagen")
 
 
 @bp.get("/")
 def form():
-    # GET = solo mostrar el formulario vacío.
     return render_template("image.html")
 
 
-@bp.post("/")
-def process():
-    # POST = el usuario subió una imagen. Acá la valido, la proceso y vuelvo
-    # a renderizar la misma plantilla pero ahora con el resultado.
+@bp.post("/api/exif-gps")
+def api_exif_gps():
+    """Devuelve las coords EXIF de una foto (para pre-llenar el picker)."""
     file = request.files.get("imagen")
     if file is None or file.filename == "":
-        return render_template("image.html", error="Selecciona una imagen."), 400
+        return jsonify(error="No se recibió imagen."), 400
+    geo = current_app.extensions["geo_extractor"]
+    loc = geo.extract_from_bytes(file.read())
+    return jsonify(location=loc.to_dict() if loc else None)
 
-    # Lista BLANCA de extensiones. Más seguro que una lista negra: si alguien
-    # sube un .exe disfrazado, no está en la lista permitida y se rechaza.
+
+class _ProcessError(Exception):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _parse_manual_location(form) -> "GpsLocation | None":
+    lat_raw = form.get("manual_lat", "").strip()
+    lon_raw = form.get("manual_lon", "").strip()
+    if not lat_raw or not lon_raw:
+        return None
+    try:
+        lat = float(lat_raw)
+        lon = float(lon_raw)
+        return GpsLocation(latitude=lat, longitude=lon)
+    except (ValueError, TypeError):
+        return None
+
+
+def _process_upload(file, confidence: float, augment: bool, manual_location=None) -> dict[str, Any]:
+    """Pipeline compartido entre HTML y JSON. manual_location tiene prioridad sobre EXIF."""
+    if file is None or file.filename == "":
+        raise _ProcessError("Selecciona una imagen.", status=400)
+
     ext = Path(file.filename).suffix.lower()
     if ext not in ALLOWED_IMAGE_EXTS:
-        return render_template(
-            "image.html",
-            error=f"Formato no permitido. Usa: {', '.join(sorted(ALLOWED_IMAGE_EXTS))}",
-        ), 400
+        raise _ProcessError(
+            f"Formato no permitido. Usa: {', '.join(sorted(ALLOWED_IMAGE_EXTS))}",
+            status=400,
+        )
 
-    confidence = float(request.form.get("confidence", DEFAULT_CONFIDENCE))
+    raw_bytes = file.read()
 
-    # PotholeDetector() devuelve la instancia singleton (la que se cargó en
-    # create_app). NO vuelve a cargar el modelo. Se la inyecto al procesador.
-    processor = ImageProcessor(PotholeDetector(), confidence=confidence)
-    # Toda la lógica pesada vive en el servicio. La ruta es "delgada":
-    # solo orquesta HTTP -> servicio -> plantilla.
-    result = processor.process(file.read())
+    validator = current_app.extensions["image_validator"]
+    frame = cv2.imdecode(np.frombuffer(raw_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        raise _ProcessError("No se pudo decodificar la imagen. ¿Está corrupta?", status=400)
 
-    # uuid para evitar colisiones de nombres si dos usuarios suben a la vez.
-    # Guardo en app/static/results/ porque desde ahí Flask sirve archivos
-    # estáticos automáticamente (con url_for('static', ...)).
+    validation = validator.validate(frame)
+    if not validation.passed:
+        raise _ProcessError(
+            f"Imagen rechazada por {validation.checker}: {validation.reason}",
+            status=400,
+        )
+
+    geo = current_app.extensions["geo_extractor"]
+    location_exif = geo.extract_from_bytes(raw_bytes)
+
+    location = manual_location if manual_location is not None else location_exif
+
+    detector = current_app.extensions["detector"]
+    processor = ImageProcessor(detector, confidence=confidence)
+    result = processor.process(raw_bytes, augment=augment)
+
     out_name = f"{uuid.uuid4().hex}.jpg"
     out_path = Path(current_app.config["OUTPUT_DIR"]) / out_name
     cv2.imwrite(str(out_path), result.image)
 
-    # Renderizo la MISMA plantilla pero ahora con datos. La plantilla se
-    # encarga de mostrar 'result' (que es un DetectionResult, con sus
-    # propiedades count, max_confidence, etc.).
+    record = None
+    if result.has_detections:
+        record = PotholeRecord.from_detection(
+            result=result, image_filename=out_name, location=location,
+        )
+        current_app.extensions["pothole_repo"].save(record)
+        current_app.extensions["event_bus"].publish(record)
+
+        h, w = result.image_shape
+        current_app.extensions["training_corpus"].add(
+            image_bytes=raw_bytes,
+            detections=list(result.detections),
+            image_width=w, image_height=h,
+            location=location,
+            model_version=str(current_app.config["MODEL_PATH"].name),
+            source="upload",
+        )
+
+    return {
+        "result": result,
+        "record": record,
+        "location": location,
+        "location_exif": location_exif,
+        "location_source": "manual" if manual_location is not None else ("exif" if location_exif else "none"),
+        "out_name": out_name,
+    }
+
+
+@bp.post("/")
+def process():
+    confidence = float(request.form.get("confidence", DEFAULT_CONFIDENCE))
+    augment = request.form.get("augment") == "on"
+    manual_loc = _parse_manual_location(request.form)
+
+    try:
+        data = _process_upload(
+            request.files.get("imagen"), confidence, augment, manual_location=manual_loc,
+        )
+    except _ProcessError as e:
+        return render_template(
+            "image.html", error=str(e), confidence=confidence, augment=augment,
+        ), e.status
+
     return render_template(
         "image.html",
-        result=result,
-        image_url=url_for("static", filename=f"results/{out_name}"),
+        result=data["result"],
+        record=data["record"],
+        location=data["location"],
+        image_url=url_for("static", filename=f"results/{data['out_name']}"),
         confidence=confidence,
+        augment=augment,
+    )
+
+
+@bp.post("/api/process")
+def api_process():
+    """Versión JSON del endpoint de procesado, para el frontend Vue."""
+    confidence = float(request.form.get("confidence", DEFAULT_CONFIDENCE))
+    augment_raw = request.form.get("augment", "").lower()
+    augment = augment_raw in ("on", "true", "1", "yes")
+    manual_loc = _parse_manual_location(request.form)
+
+    try:
+        data = _process_upload(
+            request.files.get("imagen"), confidence, augment, manual_location=manual_loc,
+        )
+    except _ProcessError as e:
+        return jsonify(error=str(e)), e.status
+
+    result = data["result"]
+    record = data["record"]
+    location = data["location"]
+    location_exif = data["location_exif"]
+
+    return jsonify(
+        image_url=url_for("static", filename=f"results/{data['out_name']}"),
+        count=result.count,
+        max_confidence=round(result.max_confidence, 3),
+        average_confidence=round(result.average_confidence, 3),
+        count_by_class=result.count_by_class,
+        location=location.to_dict() if location else None,
+        location_source=data["location_source"],
+        location_exif=location_exif.to_dict() if location_exif else None,
+        location_in_puno=(location.is_in_puno_region if location else None),
+        record={
+            "id": record.id,
+            "severity": record.severity.value,
+        } if record else None,
     )

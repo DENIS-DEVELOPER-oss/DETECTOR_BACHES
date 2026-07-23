@@ -6,26 +6,45 @@ __pycache__/
 .ipynb_checkpoints/
 *.egg-info/
 
-# Entorno
+# Entorno virtual
 .env
 .venv/
 venv/
 
-# Dataset y salidas del entrenamiento (pesan demasiado para el repo)
+# Datasets y salidas del entrenamiento (muy pesados)
 dataset/
 outputs/
+runs/
+dataset_v2/
+dataset_multiclass/
+dataset_bache_grieta/
 
-# Subidas y resultados generados por la app en runtime
+# Uploads y resultados generados en runtime
 uploads/
 app/static/results/
 
-# Modelos pretrained de Ultralytics descargados localmente
+# Modelos pretrained descargados por Ultralytics
 notebooks/yolov8n.pt
 notebooks/yolov8m.pt
 notebooks/yolo26n.pt
+yolo11m.pt
+yolo26n.pt
 
-# Video de prueba (no es código)
-sample_video.mp4
+# Ejemplos locales
+examples/
+
+# Base de datos SQLite
+*.db
+*.sqlite
+*.sqlite3
+
+# Corpus de reentrenamiento
+corpus/
+
+# Lock files de Office
+~$*.docx
+~$*.doc
+~$*.xlsx
 
 # Sistema
 .DS_Store

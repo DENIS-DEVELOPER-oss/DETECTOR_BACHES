@@ -1,7 +1,14 @@
 import numpy as np
 import pytest
 
-from app.models import BoundingBox, Detection, DetectionResult
+from app.models import (
+    BoundingBox,
+    Detection,
+    DetectionResult,
+    GpsLocation,
+    PotholeRecord,
+    Severity,
+)
 
 
 # ---------- BoundingBox ----------
@@ -135,3 +142,131 @@ class TestDetectionResult:
         assert d["image_width"] == 200 and d["image_height"] == 100
         assert d["count"] == 1
         assert d["detections"][0]["class_name"] == "pothole"
+
+
+# ---------- GpsLocation (Value Object) ----------
+
+
+class TestGpsLocation:
+    def test_construye_y_es_inmutable(self):
+        loc = GpsLocation(latitude=-15.50, longitude=-70.13)
+        with pytest.raises(Exception):
+            loc.latitude = 0.0  # type: ignore[misc]
+
+    def test_dos_iguales_son_equivalentes(self):
+        # Como es Value Object, la igualdad se define por valor (no por id).
+        a = GpsLocation(latitude=-15.5, longitude=-70.1)
+        b = GpsLocation(latitude=-15.5, longitude=-70.1)
+        assert a == b
+        assert hash(a) == hash(b)
+
+    def test_rechaza_latitud_fuera_de_rango(self):
+        with pytest.raises(ValueError):
+            GpsLocation(latitude=95.0, longitude=0.0)
+        with pytest.raises(ValueError):
+            GpsLocation(latitude=-95.0, longitude=0.0)
+
+    def test_rechaza_longitud_fuera_de_rango(self):
+        with pytest.raises(ValueError):
+            GpsLocation(latitude=0.0, longitude=181.0)
+        with pytest.raises(ValueError):
+            GpsLocation(latitude=0.0, longitude=-181.0)
+
+    def test_is_in_puno_region(self):
+        # Juliaca y Puno caen en el bbox.
+        assert GpsLocation(-15.50, -70.13).is_in_puno_region
+        assert GpsLocation(-15.84, -70.02).is_in_puno_region
+        # Lima NO debería caer.
+        assert not GpsLocation(-12.04, -77.03).is_in_puno_region
+
+    def test_from_dms_convierte_correctamente(self):
+        # 15° 30' 0" Sur, 70° 8' 0" Oeste ≈ -15.5, -70.1333
+        loc = GpsLocation.from_dms(
+            lat_dms=(15, 30, 0), lat_ref="S",
+            lon_dms=(70, 8, 0), lon_ref="W",
+        )
+        assert loc.latitude == pytest.approx(-15.5)
+        assert loc.longitude == pytest.approx(-70.1333, abs=1e-4)
+
+    def test_str_format(self):
+        loc = GpsLocation(latitude=-15.123456, longitude=-70.654321)
+        assert str(loc) == "-15.123456, -70.654321"
+
+
+# ---------- Severity (Enum con regla de negocio) ----------
+
+
+class TestSeverity:
+    def test_grave_por_alta_cobertura(self):
+        assert Severity.from_metrics(area_ratio=0.10, count=1) == Severity.GRAVE
+
+    def test_grave_por_muchos_baches(self):
+        assert Severity.from_metrics(area_ratio=0.01, count=6) == Severity.GRAVE
+
+    def test_moderado(self):
+        assert Severity.from_metrics(area_ratio=0.04, count=1) == Severity.MODERADO
+        assert Severity.from_metrics(area_ratio=0.01, count=3) == Severity.MODERADO
+
+    def test_leve_por_defecto(self):
+        assert Severity.from_metrics(area_ratio=0.01, count=1) == Severity.LEVE
+        assert Severity.from_metrics(area_ratio=0.0, count=0) == Severity.LEVE
+
+
+# ---------- PotholeRecord (Entity) ----------
+
+
+class TestPotholeRecord:
+    def _result_con_dos_baches(self) -> DetectionResult:
+        # Imagen 200x200 con dos cajas pequeñas (~5% del área en total).
+        return DetectionResult(
+            image=_img(h=200, w=200),
+            detections=[
+                Detection(
+                    class_id=0, class_name="pothole",
+                    box=BoundingBox(10, 10, 60, 60, 0.9),   # 50x50 = 2500 px
+                ),
+                Detection(
+                    class_id=0, class_name="pothole",
+                    box=BoundingBox(80, 80, 130, 130, 0.7),  # 50x50 = 2500 px
+                ),
+            ],
+        )
+
+    def test_from_detection_calcula_area_y_severidad(self):
+        result = self._result_con_dos_baches()
+        record = PotholeRecord.from_detection(
+            result=result, image_filename="x.jpg",
+        )
+        # 5000 / 40000 = 0.125 → área alta → GRAVE (umbral 0.08)
+        assert record.area_ratio == pytest.approx(0.125)
+        assert record.severity == Severity.GRAVE
+        assert record.detections_count == 2
+        assert record.max_confidence == pytest.approx(0.9)
+        assert record.image_width == 200 and record.image_height == 200
+
+    def test_from_detection_acepta_location_opcional(self):
+        result = self._result_con_dos_baches()
+        loc = GpsLocation(latitude=-15.5, longitude=-70.1)
+        record = PotholeRecord.from_detection(
+            result=result, image_filename="x.jpg", location=loc,
+        )
+        assert record.location == loc
+        assert record.has_location
+
+    def test_has_location_false_sin_gps(self):
+        record = PotholeRecord(
+            image_filename="x.jpg", detections_count=1, max_confidence=0.8,
+            area_ratio=0.01, image_width=100, image_height=100,
+        )
+        assert not record.has_location
+
+    def test_to_dict_serializa_location_y_severidad(self):
+        result = self._result_con_dos_baches()
+        loc = GpsLocation(latitude=-15.5, longitude=-70.1)
+        record = PotholeRecord.from_detection(
+            result=result, image_filename="x.jpg", location=loc,
+        )
+        d = record.to_dict()
+        assert d["location"] == {"latitude": -15.5, "longitude": -70.1}
+        assert d["severity"] == "grave"
+        assert "captured_at" in d

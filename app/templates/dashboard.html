@@ -1,0 +1,392 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · Detector de baches{% endblock %}
+
+{% block content %}
+{# El dashboard es una SPA Vue. Todo el contenido se monta en #dashboard-app.
+   El template Jinja renderiza el markup vacío + Vue toma control al cargar.
+   Uso {% raw %} para que Jinja no interprete la sintaxis {{ }} de Vue. #}
+
+<div id="dashboard-app">
+{% raw %}
+
+  <!-- Loader / error global -->
+  <div v-if="error" class="error">Error al cargar datos: [[ error ]]</div>
+
+  <section class="dash-header">
+    <div>
+      <h1 class="dash-title">Dashboard</h1>
+      <p class="dash-sub">
+        Métricas del sistema, benchmark del modelo y actividad reciente.
+        Reactivo con Vue 3 · datos actualizables en vivo.
+      </p>
+    </div>
+    <div class="dash-actions">
+      <label class="dash-toggle" :class="{ active: autoRefresh }">
+        <input type="checkbox" :checked="autoRefresh" @change="toggleAutoRefresh">
+        <span class="dash-toggle-dot"></span>
+        <span>Auto-refresh</span>
+      </label>
+      <button class="dash-refresh" @click="refresh" :disabled="loading">
+        <span v-if="loading" class="spinner"></span>
+        <span>[[ loading ? 'Cargando…' : 'Actualizar' ]]</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- KPIs con animación Vue -->
+  <transition-group tag="section" class="dash-kpis" name="fade-slide" appear>
+    <div class="kpi" key="k1" v-if="stats">
+      <span class="kpi-label">Baches registrados</span>
+      <span class="kpi-value">[[ stats.database.total ]]</span>
+      <span class="kpi-sub">[[ stats.database.with_gps ]] con GPS</span>
+    </div>
+    <div class="kpi" key="k2" v-if="stats">
+      <span class="kpi-label">Confianza promedio</span>
+      <span class="kpi-value">[[ fmtPct(stats.database.avg_confidence) ]]</span>
+      <span class="kpi-sub">todas las detecciones</span>
+    </div>
+    <div class="kpi" key="k3" v-if="stats">
+      <span class="kpi-label">Inferencias corridas</span>
+      <span class="kpi-value">[[ stats.runtime.calls ]]</span>
+      <span class="kpi-sub">desde el último arranque</span>
+    </div>
+    <div class="kpi" key="k4" v-if="stats">
+      <span class="kpi-label">Score de criticidad</span>
+      <span class="kpi-value">[[ criticalityScore ]]</span>
+      <span class="kpi-sub">grave×3 + moderado×2 + leve×1</span>
+    </div>
+  </transition-group>
+
+  <!-- Benchmark modelo — métricas globales y curvas -->
+  <section class="dash-section" v-if="stats?.training">
+    <div class="dash-section-header">
+      <h2>Benchmark del modelo</h2>
+      <span class="dash-badge">[[ stats.system.model_name ]]</span>
+    </div>
+    <div class="dash-grid-2">
+      <div class="panel">
+        <div class="panel-head">Métricas finales</div>
+        <table class="panel-table" v-if="stats.training.available">
+          <tbody>
+            <tr><td>Precision</td><td class="mono num">[[ stats.training.final.precision ]]</td></tr>
+            <tr><td>Recall</td><td class="mono num">[[ stats.training.final.recall ]]</td></tr>
+            <tr><td>mAP<sub>50</sub></td><td class="mono num">[[ stats.training.final.map50 ]]</td></tr>
+            <tr><td>mAP<sub>50-95</sub></td><td class="mono num">[[ stats.training.final.map50_95 ]]</td></tr>
+            <tr><td>Época final</td><td class="mono num">[[ stats.training.final.epoch ]]</td></tr>
+          </tbody>
+        </table>
+        <p v-else class="panel-empty">Sin datos de entrenamiento disponibles.</p>
+      </div>
+      <div class="panel">
+        <div class="panel-head">Evolución de métricas</div>
+        <canvas id="chart-training" height="200"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <!-- Benchmark por clase + curvas de pérdida -->
+  <section class="dash-section" v-if="stats?.benchmarks">
+    <div class="dash-section-header">
+      <h2>Métricas por clase y pérdidas</h2>
+      <span class="dash-badge">detalle del training</span>
+    </div>
+    <div class="dash-grid-2">
+      <div class="panel">
+        <div class="panel-head">Métricas por clase (validación)</div>
+        <table class="panel-table">
+          <thead>
+            <tr>
+              <th>Clase</th>
+              <th class="num">Precision</th>
+              <th class="num">Recall</th>
+              <th class="num">mAP<sub>50</sub></th>
+              <th class="num">mAP<sub>50-95</sub></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in stats.benchmarks.per_class" :key="row.clase">
+              <td>[[ row.clase ]]</td>
+              <td class="mono num">[[ row.precision.toFixed(3) ]]</td>
+              <td class="mono num">[[ row.recall.toFixed(3) ]]</td>
+              <td class="mono num">[[ row.map50.toFixed(3) ]]</td>
+              <td class="mono num">[[ row.map50_95.toFixed(3) ]]</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <div class="panel-head">Curvas de pérdida durante entrenamiento</div>
+        <canvas id="chart-losses" height="200"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <!-- Comparativa V1 vs V2 -->
+  <section class="dash-section" v-if="stats?.benchmarks">
+    <div class="dash-section-header">
+      <h2>Comparativa V1 vs V2</h2>
+      <span class="dash-badge">baseline vs modelo activo</span>
+    </div>
+    <div class="panel">
+      <table class="panel-table">
+        <thead>
+          <tr>
+            <th>Versión</th>
+            <th>Arquitectura</th>
+            <th>Clases</th>
+            <th>Dataset</th>
+            <th class="num">Precision</th>
+            <th class="num">Recall</th>
+            <th class="num">mAP<sub>50</sub></th>
+            <th class="num">mAP<sub>50-95</sub></th>
+            <th class="num">Inferencia</th>
+            <th class="num">Params</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="v in stats.benchmarks.versions" :key="v.version">
+            <td><strong>[[ v.version ]]</strong></td>
+            <td class="mono">[[ v.arquitectura ]]</td>
+            <td class="mono">[[ v.clases ]]</td>
+            <td class="mono">[[ v.dataset ]]</td>
+            <td class="mono num">[[ v.precision.toFixed(3) ]]</td>
+            <td class="mono num">[[ v.recall.toFixed(3) ]]</td>
+            <td class="mono num">[[ v.map50.toFixed(3) ]]</td>
+            <td class="mono num">[[ v.map50_95.toFixed(3) ]]</td>
+            <td class="mono num">[[ v.inferencia_ms ]] ms</td>
+            <td class="mono num">[[ v.params_M ]]M</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Artefactos del training (imágenes generadas por Ultralytics) -->
+  <section class="dash-section" v-if="stats?.benchmarks">
+    <div class="dash-section-header">
+      <h2>Artefactos del entrenamiento</h2>
+      <span class="dash-badge">imágenes exportadas por Ultralytics</span>
+    </div>
+    <div class="dash-grid-2">
+      <div class="panel">
+        <div class="panel-head">Matriz de confusión</div>
+        <a :href="stats.benchmarks.assets.confusion_matrix" target="_blank">
+          <img class="training-asset" :src="stats.benchmarks.assets.confusion_matrix" alt="Confusion matrix">
+        </a>
+      </div>
+      <div class="panel">
+        <div class="panel-head">Curva Precision-Recall</div>
+        <a :href="stats.benchmarks.assets.pr_curve" target="_blank">
+          <img class="training-asset" :src="stats.benchmarks.assets.pr_curve" alt="PR curve">
+        </a>
+      </div>
+    </div>
+    <div class="dash-grid-2" style="margin-top: 1rem;">
+      <div class="panel">
+        <div class="panel-head">Curvas completas del training</div>
+        <a :href="stats.benchmarks.assets.training_curves" target="_blank">
+          <img class="training-asset" :src="stats.benchmarks.assets.training_curves" alt="Training curves">
+        </a>
+      </div>
+      <div class="panel">
+        <div class="panel-head">Predicciones sobre validación</div>
+        <a :href="stats.benchmarks.assets.val_predictions" target="_blank">
+          <img class="training-asset" :src="stats.benchmarks.assets.val_predictions" alt="Val predictions">
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Análisis de registros REALES -->
+  <section class="dash-section" v-if="stats?.analysis">
+    <div class="dash-section-header">
+      <h2>Análisis de registros reales</h2>
+      <span class="dash-badge">datos de la BD</span>
+    </div>
+    <div class="dash-grid-2">
+      <div class="panel">
+        <div class="panel-head">Distribución de confianza</div>
+        <canvas id="chart-confidence" height="200"></canvas>
+      </div>
+      <div class="panel">
+        <div class="panel-head">Crecimiento acumulado (últimos 30 días)</div>
+        <canvas id="chart-cumulative" height="200"></canvas>
+      </div>
+    </div>
+    <div class="dash-grid-2" style="margin-top: 1rem;">
+      <div class="panel">
+        <div class="panel-head">Detecciones por imagen</div>
+        <canvas id="chart-density" height="200"></canvas>
+      </div>
+      <div class="panel">
+        <div class="panel-head">Resumen del histograma</div>
+        <table class="panel-table">
+          <thead>
+            <tr><th>Detecciones</th><th class="num">Imágenes</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in stats.analysis.detections_hist" :key="row.detections">
+              <td class="mono num">[[ row.detections ]]</td>
+              <td class="mono num">[[ row.images ]]</td>
+            </tr>
+            <tr v-if="!stats.analysis.detections_hist.length">
+              <td colspan="2" class="empty">Sin datos aún</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Distribución -->
+  <section class="dash-section" v-if="stats">
+    <div class="dash-section-header"><h2>Distribución de datos</h2></div>
+    <div class="dash-grid-3">
+      <div class="panel">
+        <div class="panel-head">Por severidad</div>
+        <canvas id="chart-severity" height="200"></canvas>
+      </div>
+      <div class="panel">
+        <div class="panel-head">Por día (últimos 30)</div>
+        <canvas id="chart-daily" height="200"></canvas>
+      </div>
+      <div class="panel">
+        <div class="panel-head">Por hora del día</div>
+        <canvas id="chart-hourly" height="200"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <!-- Runtime + Hotspots -->
+  <section class="dash-section" v-if="stats">
+    <div class="dash-grid-2">
+      <div class="panel">
+        <div class="panel-head">Rendimiento en runtime</div>
+        <table class="panel-table">
+          <tbody>
+            <tr><td>Inferencias totales</td><td class="mono num">[[ stats.runtime.calls ]]</td></tr>
+            <tr><td>Detecciones acumuladas</td><td class="mono num">[[ stats.runtime.total_detections ]]</td></tr>
+            <tr><td>Tiempo total (s)</td><td class="mono num">[[ stats.runtime.total_time_s ]]</td></tr>
+            <tr><td>Tiempo promedio</td><td class="mono num">[[ fmtMs(stats.runtime.avg_ms) ]]</td></tr>
+            <tr><td>Cache hits / misses</td>
+                <td class="mono num">[[ stats.runtime.cache_hits ]] / [[ stats.runtime.cache_misses ]]</td></tr>
+            <tr><td>Cache hit-rate</td><td class="mono num">[[ fmtPct(stats.runtime.cache_hit_rate) ]]</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <div class="panel-head">Top zonas (agrupadas)</div>
+        <table class="panel-table hotspots" v-if="stats.hotspots.length">
+          <thead>
+            <tr><th>Coordenada aproximada</th><th class="num">Baches</th><th class="num">Confianza</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="h in stats.hotspots" :key="h.latitude + ',' + h.longitude">
+              <td class="mono">[[ h.latitude.toFixed(2) ]], [[ h.longitude.toFixed(2) ]]</td>
+              <td class="mono num">[[ h.count ]]</td>
+              <td class="mono num">[[ fmtPct(h.avg_confidence) ]]</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else class="panel-empty">Sin ubicaciones registradas.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Corpus -->
+  <section class="dash-section" v-if="stats?.corpus">
+    <div class="dash-section-header">
+      <h2>Corpus para reentrenamiento</h2>
+      <span class="dash-badge">imágenes originales + labels YOLO</span>
+    </div>
+    <div class="dash-grid-2">
+      <div class="panel">
+        <div class="panel-head">Estado del corpus</div>
+        <table class="panel-table">
+          <tbody>
+            <tr><td>Total de muestras</td><td class="mono num">[[ stats.corpus.total ]]</td></tr>
+            <tr><td>Auto-etiquetadas (sin revisar)</td><td class="mono num">[[ stats.corpus.by_status.auto ]]</td></tr>
+            <tr><td>Revisadas y aprobadas</td><td class="mono num">[[ stats.corpus.by_status.reviewed ]]</td></tr>
+            <tr><td>Rechazadas</td><td class="mono num">[[ stats.corpus.by_status.rejected ]]</td></tr>
+          </tbody>
+        </table>
+        <p class="corpus-note">
+          Revisá las etiquetas antes de reentrenar para evitar propagar errores del modelo.
+        </p>
+      </div>
+      <div class="panel">
+        <div class="panel-head">Muestras recientes</div>
+        <table class="panel-table" v-if="stats.corpus.recent.length">
+          <thead>
+            <tr><th>Sample ID</th><th class="num">Cajas</th><th>Origen</th><th>Estado</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="s in stats.corpus.recent" :key="s.sample_id">
+              <td class="mono" :title="s.sample_id">[[ shortSampleId(s.sample_id) ]]</td>
+              <td class="mono num">[[ (s.detections || []).length ]]</td>
+              <td class="mono">[[ s.source || 'upload' ]]</td>
+              <td><span class="corpus-status" :class="'corpus-' + (s.review_status || 'auto')">[[ s.review_status || 'auto' ]]</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else class="panel-empty">Sin muestras todavía.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Últimas detecciones con filtros reactivos -->
+  <section class="dash-section" v-if="stats">
+    <div class="dash-section-header">
+      <h2>Últimas detecciones</h2>
+      <div class="dash-filters">
+        <input v-model="search" type="search" placeholder="Buscar por id, fecha, GPS..." class="dash-search">
+        <select v-model="severityFilter" class="dash-select">
+          <option value="all">Todas</option>
+          <option value="leve">Leves</option>
+          <option value="moderado">Moderadas</option>
+          <option value="grave">Graves</option>
+        </select>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="filter-count" v-if="search || severityFilter !== 'all'">
+        Mostrando [[ filteredRecent.length ]] de [[ stats.recent.length ]]
+      </div>
+      <table class="panel-table recent">
+        <thead>
+          <tr>
+            <th>#</th><th>Fecha</th><th class="num">Detecciones</th>
+            <th class="num">Confianza</th><th>Severidad</th><th>GPS</th>
+          </tr>
+        </thead>
+        <transition-group tag="tbody" name="fade">
+          <tr v-for="r in filteredRecent" :key="r.id">
+            <td class="mono">[[ r.id ]]</td>
+            <td class="mono">[[ r.captured_at.replace('T', ' ') ]]</td>
+            <td class="mono num">[[ r.detections_count ]]</td>
+            <td class="mono num">[[ fmtPct(r.max_confidence) ]]</td>
+            <td><span class="severity-badge" :class="'sev-' + r.severity">[[ r.severity ]]</span></td>
+            <td :class="{ empty: !r.location }">
+              <span v-if="r.location" class="mono">[[ fmtCoord(r.location) ]]</span>
+              <span v-else>sin GPS</span>
+            </td>
+          </tr>
+          <tr v-if="!filteredRecent.length" key="empty">
+            <td colspan="6" class="empty">Sin resultados que coincidan con el filtro.</td>
+          </tr>
+        </transition-group>
+      </table>
+    </div>
+  </section>
+
+{% endraw %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+{# Vue 3 (production build, ~34 KB gzipped, sin build tools) #}
+<script src="https://unpkg.com/vue@3.4.21/dist/vue.global.prod.js"></script>
+{# Chart.js sigue igual — Vue lo maneja como lib externa #}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="{{ url_for('static', filename='js/vue-dashboard.js') }}"></script>
+{% endblock %}

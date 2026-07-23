@@ -12,13 +12,6 @@ from app.services.renderers import BoxRenderer
 from app.services.video_processor import VideoProcessor
 
 
-# Patrón FACTORY METHOD.
-# En vez de que la ruta diga "si es .jpg uso ImageProcessor, si es .mp4 uso
-# VideoProcessor, ..." con un montón de ifs, el factory se ocupa de eso.
-# Ventajas:
-#   - La ruta queda más limpia
-#   - Si mañana agrego AudioProcessor o SatelliteProcessor, solo toco este archivo
-#   - Centraliza la lógica de "qué clase concreta uso para qué tipo"
 class ProcessorFactory:
     """Crea el procesador adecuado según la fuente."""
 
@@ -29,9 +22,7 @@ class ProcessorFactory:
         confidence: float = DEFAULT_CONFIDENCE,
         renderer: Optional[BoxRenderer] = None,
     ) -> BaseProcessor:
-        """Decide el procesador a partir de la extensión del archivo."""
         ext = Path(path).suffix.lower()
-        # Si no me pasaron detector, uso la instancia singleton.
         detector = detector or PotholeDetector()
 
         if ext in ALLOWED_IMAGE_EXTS:
@@ -49,7 +40,6 @@ class ProcessorFactory:
         confidence: float = DEFAULT_CONFIDENCE,
         renderer: Optional[BoxRenderer] = None,
     ) -> CameraProcessor:
-        """La cámara no viene como archivo, así que tiene su propio creador."""
         return CameraProcessor(
             detector or PotholeDetector(),
             confidence=confidence,

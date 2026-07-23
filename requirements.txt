@@ -27,3 +27,7 @@ ipykernel    # kernel de Jupyter
 # Aplicación web
 flask
 imageio-ffmpeg   # provee ffmpeg embebido para recodificar el video a H.264
+folium           # mapas interactivos basados en Leaflet (vista /mapa)
+# Pillow ya viene como dependencia transitiva de ultralytics, pero la
+# declaro explícita porque la usa app/services/geolocation.py para EXIF.
+pillow

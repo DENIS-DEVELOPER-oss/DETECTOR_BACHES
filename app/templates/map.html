@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Mapa · Detector de baches{% endblock %}
+
+{% block content %}
+<section class="page-header">
+  <h1>Mapa de baches detectados</h1>
+  <p class="lead">
+    Ubicación geográfica de cada bache registrado a partir de fotos con GPS activado.
+    Las fotos sin GPS aparecen en la base de datos pero no en este mapa.
+  </p>
+</section>
+
+{# Tarjetas resumen arriba del mapa. Las estadísticas vienen del repositorio. #}
+<section class="stats stats-grid">
+  <div>
+    <dt>Total registrados</dt>
+    <dd>{{ stats.total }}</dd>
+  </div>
+  <div>
+    <dt>Con GPS (visibles)</dt>
+    <dd>{{ stats.with_gps }}</dd>
+  </div>
+  <div>
+    <dt>Graves</dt>
+    <dd class="sev-grave">{{ stats.by_severity.grave }}</dd>
+  </div>
+  <div>
+    <dt>Moderados</dt>
+    <dd class="sev-moderado">{{ stats.by_severity.moderado }}</dd>
+  </div>
+  <div>
+    <dt>Leves</dt>
+    <dd class="sev-leve">{{ stats.by_severity.leve }}</dd>
+  </div>
+</section>
+
+{# El mapa de Folium ya viene como HTML completo (incluye su Leaflet en
+   iframe). |safe le dice a Jinja que NO escape las etiquetas. #}
+<section class="map-container">
+  {{ map_html | safe }}
+</section>
+
+{% if records|length == 0 %}
+  <p class="empty-state">
+    Todavía no hay baches con coordenadas. Sube fotos tomadas con el celular
+    (con GPS activado) desde el módulo <a href="{{ url_for('image.form') }}">Imagen</a>
+    y aparecerán acá.
+  </p>
+{% endif %}
+{% endblock %}

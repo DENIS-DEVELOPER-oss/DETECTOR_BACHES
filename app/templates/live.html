@@ -5,8 +5,9 @@
 <section class="page-header">
   <h1>Detección en vivo</h1>
   <p class="lead">
-    Stream MJPEG procesado en el servidor. La fuente es la webcam local
-    (dispositivo configurable). Si tu webcam no es la 0, prueba 1 o 2.
+    Stream MJPEG procesado en el servidor. Cuando veas un bache en el stream,
+    presioná "Capturar frame" para guardarlo en el mapa con las coordenadas
+    GPS de tu dispositivo actual.
   </p>
 </section>
 
@@ -23,14 +24,40 @@
       </div>
     </div>
     <div class="live-toolbar-row">
-      <button class="btn" id="start">Iniciar</button>
-      <button class="btn btn-secondary" id="stop" disabled>Detener</button>
+      <button class="btn" id="start">Iniciar stream y GPS</button>
+      <button class="btn btn-ghost" id="stop" disabled>Detener</button>
+      <button class="btn" id="snapshot" disabled>Capturar frame (guardar en mapa)</button>
+    </div>
+
+    {# Widget de estado GPS - se actualiza en tiempo real #}
+    <div class="gps-panel">
+      <div class="gps-row">
+        <span id="gps-status" class="gps-badge gps-idle">GPS inactivo</span>
+        <button type="button" id="gps-refresh" class="btn btn-ghost btn-sm">Refrescar</button>
+      </div>
+      <div class="gps-row">
+        <span class="gps-coords-label">Coordenadas:</span>
+        <span id="gps-coords" class="mono">—</span>
+      </div>
     </div>
   </div>
 
   <div class="live-frame">
     <img id="stream" alt="Stream en vivo">
   </div>
+
+  {# Resultado del último snapshot capturado #}
+  <section id="live-result" class="result" hidden>
+    <h2>Último frame capturado</h2>
+    <dl class="stats">
+      <div><dt>Detecciones</dt><dd id="r-count">0</dd></div>
+      <div id="r-severity-wrap" hidden>
+        <dt>Severidad</dt>
+        <dd><span id="r-severity" class="severity-badge">—</span></dd>
+      </div>
+    </dl>
+    <img id="r-image" class="result-image" alt="Frame capturado">
+  </section>
 </section>
 {% endblock %}
 

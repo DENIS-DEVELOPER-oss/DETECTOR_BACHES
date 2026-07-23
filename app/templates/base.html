@@ -3,22 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Detector de baches{% endblock %}</title>
+  <title>{% block title %}Detector de baches · Puno/Juliaca{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  {% block extra_head %}{% endblock %}
 </head>
 <body>
   {# request.endpoint identifica la ruta actual. Lo uso para marcar el link
-     activo en el nav. Ej: image.form, video.form, camera.photo_form. #}
+     activo en el nav. #}
   {% set ep = request.endpoint or '' %}
 
   <header class="site-header">
     <div class="container header-inner">
       <div class="brand-group">
         <a class="brand" href="{{ url_for('main.index') }}">Detector de baches</a>
-        {# Pill que indica si el detector corre en GPU o CPU.
-           El valor viene del context processor en app/__init__.py #}
-        <span class="device-pill" title="Modelo: {{ model_name }}">{{ device_label }}</span>
+        <div class="header-pills">
+          <span class="device-pill" title="Modelo: {{ model_name }}">{{ device_label }}</span>
+          <span class="count-pill" title="Total de baches en la base de datos">
+            {{ total_potholes }} reg.
+          </span>
+        </div>
       </div>
+
+      {# Botón hamburguesa para móvil. En desktop el CSS lo oculta. #}
+      <button class="nav-toggle" aria-label="Menú" aria-expanded="false">≡</button>
+
       <nav class="nav">
         <a href="{{ url_for('image.form') }}"
            class="{% if ep.startswith('image.') %}active{% endif %}">Imagen</a>
@@ -28,6 +36,10 @@
            class="{% if ep.startswith('video.') %}active{% endif %}">Video</a>
         <a href="{{ url_for('camera.live_form') }}"
            class="{% if ep in ['camera.live_form', 'camera.live_stream'] %}active{% endif %}">En vivo</a>
+        <a href="{{ url_for('map.view') }}"
+           class="{% if ep.startswith('map.') %}active{% endif %}">Mapa</a>
+        <a href="{{ url_for('dashboard.view') }}"
+           class="{% if ep.startswith('dashboard.') %}active{% endif %}">Dashboard</a>
       </nav>
     </div>
   </header>
@@ -38,10 +50,11 @@
 
   <footer class="site-footer">
     <div class="container">
-      <span>YOLOv8m · clase pothole · {{ model_name }}</span>
+      <span>YOLOv11m · clases bache y grieta · {{ model_name }} · Puno · Juliaca</span>
     </div>
   </footer>
 
+  <script src="{{ url_for('static', filename='js/effects.js') }}"></script>
   <script src="{{ url_for('static', filename='js/form.js') }}"></script>
   {% block scripts %}{% endblock %}
 </body>

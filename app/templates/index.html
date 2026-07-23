@@ -1,33 +1,209 @@
 {% extends "base.html" %}
 
 {% block content %}
-<section class="intro">
-  <h1>Detección de baches</h1>
-  <p class="lead">
-    Cuatro modos de inferencia sobre el modelo YOLOv8m entrenado.
-    Elige una fuente para procesar.
-  </p>
-</section>
+<div id="home-app"
+     data-total="{{ total_potholes }}"
+     data-model-name="{{ model_name }}"
+     data-device="{{ device_label }}">
 
-<section class="modes">
-  <a class="mode-card" href="{{ url_for('image.form') }}">
-    <h2>Imagen</h2>
-    <p>Subir un archivo JPG, PNG o WEBP y ver las cajas detectadas.</p>
-  </a>
+{% raw %}
 
-  <a class="mode-card" href="{{ url_for('camera.photo_form') }}">
-    <h2>Cámara</h2>
-    <p>Capturar una foto desde la cámara del navegador y procesarla.</p>
-  </a>
+  <!-- ============================================================
+       HERO — mínimo, texto + acción, sin panel lateral
+       ============================================================ -->
+  <section class="e-hero">
+    <div class="e-hero-copy">
+      <h1 class="e-hero-title">
+        Detección automática de baches y grietas
+        <br><span class="e-hero-sub">para vías urbanas de Puno y Juliaca</span>
+      </h1>
+      <p class="e-hero-lead">
+        Plataforma de visión por computador basada en YOLOv11m. Procesa
+        imágenes y video con georreferenciación automática y persiste
+        cada detección para gestión municipal del mantenimiento vial.
+      </p>
+      <div class="e-hero-actions">
+        <a href="/imagen/" class="btn">Procesar imagen</a>
+        <a href="/dashboard/" class="btn btn-ghost">Ver métricas</a>
+      </div>
+    </div>
+  </section>
 
-  <a class="mode-card" href="{{ url_for('video.form') }}">
-    <h2>Video</h2>
-    <p>Subir un MP4, AVI o MOV y obtener la versión anotada con estadísticas.</p>
-  </a>
+  <!-- ============================================================
+       KPI BAR — solo whitespace, sin dividers
+       ============================================================ -->
+  <section class="e-kpibar">
+    <div class="e-kpi">
+      <span class="e-kpi-val">[[ totalPotholes ]]</span>
+      <span class="e-kpi-lbl">baches registrados</span>
+    </div>
+    <div class="e-kpi">
+      <span class="e-kpi-val">0.730</span>
+      <span class="e-kpi-lbl">mAP<sub>50</sub></span>
+    </div>
+    <div class="e-kpi">
+      <span class="e-kpi-val">36 063</span>
+      <span class="e-kpi-lbl">imágenes de entrenamiento</span>
+    </div>
+    <div class="e-kpi">
+      <span class="e-kpi-val">12</span>
+      <span class="e-kpi-lbl">patrones POO</span>
+    </div>
+    <div class="e-kpi">
+      <span class="e-kpi-val">102</span>
+      <span class="e-kpi-lbl">tests</span>
+    </div>
+  </section>
 
-  <a class="mode-card" href="{{ url_for('camera.live_form') }}">
-    <h2>En vivo</h2>
-    <p>Stream MJPEG en tiempo real desde la webcam local del servidor.</p>
-  </a>
-</section>
+  <!-- ============================================================
+       MÓDULOS — grid limpio, sin eyebrow, sin descripción larga
+       ============================================================ -->
+  <section class="e-section" data-reveal>
+    <header class="e-section-head">
+      <h2>Módulos del sistema</h2>
+    </header>
+
+    <div class="e-grid">
+      <a class="e-feature" href="/imagen/">
+        <div class="e-feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="3" y="3" width="18" height="18" rx="2"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <path d="M21 15l-5-5L5 21"/>
+          </svg>
+        </div>
+        <h3>Imagen</h3>
+        <p>Subir fotografía JPG/PNG. Extrae GPS del EXIF y procesa la imagen.</p>
+      </a>
+
+      <a class="e-feature" href="/camara/">
+        <div class="e-feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
+        </div>
+        <h3>Cámara</h3>
+        <p>Captura desde el navegador. Ideal para inspección en el terreno.</p>
+      </a>
+
+      <a class="e-feature" href="/video/">
+        <div class="e-feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="2" y="2" width="20" height="20" rx="2.18"/>
+            <line x1="7" y1="2" x2="7" y2="22"/>
+            <line x1="17" y1="2" x2="17" y2="22"/>
+            <line x1="2" y1="12" x2="22" y2="12"/>
+          </svg>
+        </div>
+        <h3>Video</h3>
+        <p>Procesa MP4, AVI y MOV con tres presets de velocidad.</p>
+      </a>
+
+      <a class="e-feature" href="/camara/vivo">
+        <div class="e-feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="12" cy="12" r="2"/>
+            <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/>
+          </svg>
+        </div>
+        <h3>En vivo</h3>
+        <p>Streaming MJPEG en tiempo real desde la webcam del servidor.</p>
+      </a>
+
+      <a class="e-feature" href="/mapa/">
+        <div class="e-feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
+            <circle cx="12" cy="10" r="3"/>
+          </svg>
+        </div>
+        <h3>Mapa</h3>
+        <p>Visualización de baches georreferenciados con clustering por severidad.</p>
+      </a>
+
+      <a class="e-feature" href="/dashboard/">
+        <div class="e-feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <line x1="18" y1="20" x2="18" y2="10"/>
+            <line x1="12" y1="20" x2="12" y2="4"/>
+            <line x1="6" y1="20" x2="6" y2="14"/>
+            <line x1="3" y1="20" x2="21" y2="20"/>
+          </svg>
+        </div>
+        <h3>Dashboard</h3>
+        <p>Métricas del modelo, benchmarking y distribución temporal.</p>
+      </a>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       SPECS — tabla técnica y pipeline
+       ============================================================ -->
+  <section class="e-section" data-reveal>
+    <header class="e-section-head">
+      <h2>Modelo y pipeline</h2>
+    </header>
+
+    <div class="e-specs">
+      <div class="e-specs-col">
+        <h4>Modelo de detección</h4>
+        <table class="e-spec-table">
+          <tbody>
+            <tr><th>Arquitectura</th>       <td>YOLOv11m</td></tr>
+            <tr><th>Parámetros</th>         <td>20 054 550</td></tr>
+            <tr><th>Épocas</th>             <td>50</td></tr>
+            <tr><th>Dataset</th>            <td>36 063 imágenes · 6 países</td></tr>
+            <tr><th>Clases</th>             <td>bache, grieta</td></tr>
+            <tr><th>Precision</th>          <td>0.749</td></tr>
+            <tr><th>Recall</th>             <td>0.648</td></tr>
+            <tr><th>mAP<sub>50</sub></th>   <td>0.730</td></tr>
+            <tr><th>Latencia</th>           <td>35 ms / imagen</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="e-specs-col">
+        <h4>Pipeline de inferencia</h4>
+        <ol class="e-pipeline">
+          <li>
+            <span class="e-pipeline-num">1</span>
+            <div>
+              <strong>Validación de calidad</strong>
+              <p>Chain of Responsibility valida tamaño, brillo y nitidez.</p>
+            </div>
+          </li>
+          <li>
+            <span class="e-pipeline-num">2</span>
+            <div>
+              <strong>Extracción de metadata</strong>
+              <p>Lectura de EXIF para obtener coordenadas GPS.</p>
+            </div>
+          </li>
+          <li>
+            <span class="e-pipeline-num">3</span>
+            <div>
+              <strong>Inferencia</strong>
+              <p>Detector singleton con Cached + Metrics decorators.</p>
+            </div>
+          </li>
+          <li>
+            <span class="e-pipeline-num">4</span>
+            <div>
+              <strong>Persistencia</strong>
+              <p>Repository SQLite y EventBus para suscriptores desacoplados.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+{% endraw %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://unpkg.com/vue@3.4.21/dist/vue.global.prod.js"></script>
+<script src="{{ url_for('static', filename='js/vue-home.js') }}"></script>
 {% endblock %}

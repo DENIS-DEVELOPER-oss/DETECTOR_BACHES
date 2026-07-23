@@ -1,28 +1,84 @@
 {% extends "base.html" %}
 {% block title %}Video · Detector de baches{% endblock %}
 
+{% block extra_head %}
+{# Leaflet CSS del CDN — para el picker de ubicación del clip #}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+{% endblock %}
+
 {% block content %}
 <section class="page-header">
   <h1>Procesar video</h1>
   <p class="lead">
-    El procesamiento ocurre cuadro por cuadro. Para clips largos puede tardar
-    varios minutos.
+    Sube una grabación de cámara vehicular. El "modo rápido" saltea frames
+    intermedios reusando la última detección, lo que acelera el procesamiento
+    sin notarse visualmente en clips de tráfico.
   </p>
 </section>
 
 <form class="form" method="post" enctype="multipart/form-data">
   <div class="field">
-    <label for="video">Archivo</label>
+    <label for="video">Archivo de video</label>
     <input type="file" id="video" name="video" accept="video/*" required>
+    <p class="field-hint">MP4, AVI, MOV o MKV · máximo 50 MB.</p>
+  </div>
+
+  <div class="field">
+    <label>Modo de procesamiento</label>
+    <div class="speed-options">
+      {% for key, preset in speed_presets.items() %}
+        <label class="speed-option">
+          <input type="radio" name="speed" value="{{ key }}"
+                 {% if (selected_speed or 'rapido') == key %}checked{% endif %}>
+          <span class="speed-card">
+            <strong>{{ preset.label }}</strong>
+            <em>imgsz {{ preset.imgsz }} · stride {{ preset.stride }}</em>
+          </span>
+        </label>
+      {% endfor %}
+    </div>
   </div>
 
   <div class="field">
     <label for="confidence">Umbral de confianza</label>
-    <input type="number" id="confidence" name="confidence"
-           min="0" max="1" step="0.05" value="{{ confidence or 0.5 }}">
+    <div class="slider-wrap">
+      <input type="range" id="confidence" name="confidence" class="slider"
+             min="0" max="1" step="0.05"
+             value="{{ confidence or 0.5 }}"
+             data-value="vconfidence-out">
+      <span class="slider-value" id="vconfidence-out">0.50</span>
+    </div>
   </div>
 
-  <button class="btn" type="submit">Procesar</button>
+  {# Picker de ubicación — igual que en /imagen/ pero para el clip entero.
+     El video no tiene EXIF GPS por frame, así que solo aceptamos ubicación
+     manual: el usuario marca dónde grabó el trayecto. #}
+  <div class="field">
+    <label>Ubicación del clip (opcional)</label>
+    <div class="location-picker">
+      <div id="location-picker-map" class="location-map"></div>
+      <div class="location-controls">
+        <div id="location-status" class="location-status">
+          Sin ubicación seleccionada · click en el mapa para agregar
+        </div>
+        <div class="location-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="clear-location" disabled>
+            Quitar
+          </button>
+        </div>
+      </div>
+    </div>
+    {# Inputs hidden que llevan las coords al backend. Los completa el JS al hacer click en el mapa. #}
+    <input type="hidden" name="manual_lat" id="manual-lat">
+    <input type="hidden" name="manual_lon" id="manual-lon">
+    <p class="field-hint">
+      Si marcás un punto, el video queda registrado en el mapa como un tramo
+      inspeccionado con las detecciones agrupadas. Si no marcás nada, se
+      procesa igual pero no aparece en el mapa.
+    </p>
+  </div>
+
+  <button class="btn" type="submit">Procesar video</button>
 </form>
 
 {% if error %}
@@ -32,11 +88,37 @@
 {% if stats %}
   <section class="result">
     <h2>Resultado</h2>
+
+    {% if manual_location %}
+      <div class="gps-info">
+        <strong>Ubicación registrada:</strong>
+        <span>{{ manual_location }}</span>
+        <span class="location-source-badge src-manual">manual</span>
+      </div>
+    {% endif %}
+
+    {% if record %}
+      <div class="gps-info">
+        <strong>Guardado en el mapa:</strong>
+        <span>PotholeRecord #{{ record.id }} · severidad
+          <span class="severity-badge sev-{{ record.severity.value }}">{{ record.severity.value }}</span>
+        </span>
+      </div>
+    {% endif %}
+
+    {% if stats.frame_stride > 1 %}
+      <p class="field-hint" style="margin-bottom: 16px;">
+        Modo rápido activo: se infirió en {{ stats.inferences_run }} de {{ stats.total_frames }}
+        frames ({{ stats.frame_stride }}× aprox. más veloz).
+      </p>
+    {% endif %}
+
     <dl class="stats">
-      <div><dt>Cuadros totales</dt><dd>{{ stats.total_frames }}</dd></div>
-      <div><dt>Cuadros con detección</dt><dd>{{ stats.frames_with_detections }}</dd></div>
-      <div><dt>Detecciones totales</dt><dd>{{ stats.total_detections }}</dd></div>
-      <div><dt>Tasa de detección</dt><dd>{{ '%.1f%%' | format(stats.detection_rate * 100) }}</dd></div>
+      <div><dt>Frames totales</dt><dd data-animate="{{ stats.total_frames }}">0</dd></div>
+      <div><dt>Inferencias</dt><dd data-animate="{{ stats.inferences_run }}">0</dd></div>
+      <div><dt>Con detección</dt><dd data-animate="{{ stats.frames_with_detections }}">0</dd></div>
+      <div><dt>Detecciones</dt><dd data-animate="{{ stats.total_detections }}">0</dd></div>
+      <div><dt>Tasa</dt><dd>{{ '%.1f%%' | format(stats.detection_rate * 100) }}</dd></div>
       <div><dt>FPS originales</dt><dd>{{ '%.2f' | format(stats.fps) }}</dd></div>
     </dl>
 
@@ -44,7 +126,84 @@
       <source src="{{ video_url }}" type="video/mp4">
       Tu navegador no puede reproducir este video.
     </video>
-    <p><a class="link" href="{{ video_url }}" download>Descargar video</a></p>
+    <p>
+      <a class="link" href="{{ video_url }}" download>Descargar video</a>
+      {% if record %}
+        &nbsp;&nbsp;
+        <a class="link" href="{{ url_for('map.view') }}">Ver en el mapa</a>
+      {% endif %}
+    </p>
   </section>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+{# Leaflet — se usa solo en esta página #}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+/*
+ * Picker de ubicación para video — versión vanilla (sin Vue).
+ * El video.html sigue siendo server-rendered clásico, así que no necesita
+ * el runtime de Vue solo para el picker. Con ~40 líneas de JS puro alcanza.
+ */
+(() => {
+  "use strict";
+  const mapEl = document.getElementById("location-picker-map");
+  if (!mapEl) return;
+
+  const latInput = document.getElementById("manual-lat");
+  const lonInput = document.getElementById("manual-lon");
+  const status = document.getElementById("location-status");
+  const clearBtn = document.getElementById("clear-location");
+
+  // Centro por default entre Puno y Juliaca
+  const map = L.map(mapEl, {
+    center: [-15.67, -70.08],
+    zoom: 10,
+    scrollWheelZoom: false,
+  });
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "© OpenStreetMap",
+    maxZoom: 19,
+  }).addTo(map);
+
+  let marker = null;
+
+  function setLocation(lat, lon) {
+    latInput.value = lat;
+    lonInput.value = lon;
+    status.textContent = `Manual: ${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+    status.classList.add("has-loc");
+    clearBtn.disabled = false;
+    if (marker) {
+      marker.setLatLng([lat, lon]);
+    } else {
+      marker = L.marker([lat, lon], { draggable: true }).addTo(map);
+      marker.on("dragend", (e) => {
+        const p = e.target.getLatLng();
+        latInput.value = p.lat;
+        lonInput.value = p.lng;
+        status.textContent = `Manual: ${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
+      });
+    }
+  }
+
+  function clearLocation() {
+    latInput.value = "";
+    lonInput.value = "";
+    status.textContent = "Sin ubicación seleccionada · click en el mapa para agregar";
+    status.classList.remove("has-loc");
+    clearBtn.disabled = true;
+    if (marker) {
+      map.removeLayer(marker);
+      marker = null;
+    }
+  }
+
+  map.on("click", (e) => setLocation(e.latlng.lat, e.latlng.lng));
+  map.on("focus", () => map.scrollWheelZoom.enable());
+  map.on("blur", () => map.scrollWheelZoom.disable());
+  clearBtn.addEventListener("click", clearLocation);
+})();
+</script>
 {% endblock %}
